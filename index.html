@@ -79,6 +79,24 @@ td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left;font-size:
 .acked{margin-top:10px;padding:10px;border-radius:8px;background:#dff3e6;color:#1f6f43;font-weight:600;text-align:center}
 .daylbl{font-weight:700;margin:16px 2px 6px}
 .empty{color:var(--mut);text-align:center;padding:30px}
+/* Alert import + orders */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:20;display:flex;align-items:flex-start;justify-content:center;padding:4vh 12px;overflow:auto}
+.modal{background:#fff;border-radius:12px;max-width:900px;width:100%;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.2)}
+.modal h3{margin:0 0 10px}
+.modal table td,.modal table th{font-size:13px;vertical-align:top}
+.st{font-size:11px;padding:1px 7px;border-radius:10px;white-space:nowrap}
+.st.new{background:#dff3e6;color:#1f6f43}.st.chg{background:#fff4cc;color:#7a5d00}.st.same{background:#eee;color:#777}.st.hand{background:#fbe9e7;color:#b3261e}
+.ord{border-top:1px solid var(--line);padding:6px 0;font-size:13px}
+.ord .k{font-size:10px;text-transform:uppercase;letter-spacing:.04em;padding:1px 6px;border-radius:8px;background:#e7f2eb;color:#1f6f43;margin-right:4px}
+.ord .k.pu{background:#eef1f8;color:#33508a}
+.ord .k.sd{background:#f3e8f7;color:#6b2d82}
+.ord.done{opacity:.55}
+.jobtag{font-size:12px;color:var(--mut);margin:-2px 0 6px}
+.modal .lbl{font-size:12px;color:var(--mut);margin:8px 0 2px}
+.jobtag summary,.itemsum{cursor:pointer;color:var(--acc)}
+.items{margin:4px 0 0;padding-left:18px;font-size:13px}
+.items li{margin:1px 0}
+.items .nt{color:var(--mut);font-style:italic}
 /* announcements + messages */
 #annbar{max-width:1200px;margin:0 auto;padding:0 12px}
 .ann{display:flex;gap:10px;align-items:flex-start;background:#fff4cc;border:1px solid #e6c84d;border-radius:10px;padding:10px 12px;margin-top:10px}
@@ -141,6 +159,7 @@ td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left;font-size:
       <button id="nextday">&rarr;</button>
       <strong id="daylabel"></strong>
       <span class="sp" style="flex:1"></span>
+      <button id="importbtn" class="edit-only">Import from Alert</button><input type="file" id="importfile" accept=".xlsx,.xls,.csv" class="hide">
       <button id="copyprev" class="edit-only">Copy previous day</button>
       <button class="pri edit-only" id="addcrew">+ Crew column</button>
     </div>
@@ -148,6 +167,7 @@ td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left;font-size:
     <div class="board" id="board"></div>
   </div>
   <div class="side">
+    <div class="panel"><h3>Jobs from Alert</h3><div id="orderlist"></div></div>
     <div class="panel"><h3>Unassigned today</h3><div class="chips" id="unassigned"></div></div>
     <div class="panel"><h3>OFF</h3><div class="chips" id="offchips"></div><select id="offadd" class="edit-only"></select></div>
     <div class="panel"><h3>Service</h3><div class="chips" id="svcchips"></div><select id="svcadd" class="edit-only"></select></div>
@@ -196,6 +216,8 @@ td,th{border-bottom:1px solid var(--line);padding:6px;text-align:left;font-size:
   </div>
   <div id="crewlist"></div>
 </div>
+
+<div id="overlay" class="overlay hide"><div class="modal" id="modal"></div></div>
 
 <!-- MESSAGES (office + crew) -->
 <div id="msgs" class="hide">
@@ -308,7 +330,7 @@ onAuthStateChanged(auth, async user => {
 
 // =============================== ADMIN ===============================
 let people = {}, vehicles = {}, crews = {}, dayDoc = {}, dayNotes = [], curDay = todayKey(), lookahead = 7;
-let pendingRender = false, officeUsers = [], dayAcks = [];
+let pendingRender = false, officeUsers = [], dayAcks = [], ordDel = [], ordPu = [];
 
 function startAdmin() {
   $("admintabs").classList.remove("hide");
@@ -330,11 +352,13 @@ function startAdmin() {
 let dayUnsubs = [];
 function watchDay() {
   dayUnsubs.forEach(u => u()); dayUnsubs = [];
-  crews = {}; dayDoc = {}; dayNotes = []; dayAcks = [];
+  crews = {}; dayDoc = {}; dayNotes = []; dayAcks = []; ordDel = []; ordPu = [];
   $("daylabel").textContent = nice(curDay);
   dayUnsubs.push(onSnapshot(collection(db, "days", curDay, "crews"), s => { crews = {}; s.forEach(d => crews[d.id] = { id: d.id, ...d.data() }); renderAll(); }));
   dayUnsubs.push(onSnapshot(doc(db, "days", curDay), s => { dayDoc = s.data() || {}; renderAll(); }));
   dayUnsubs.push(onSnapshot(query(collection(db, "notes"), where("date", "==", curDay)), s => { dayNotes = s.docs.map(d => ({ id: d.id, ...d.data() })); renderAll(); }));
+  dayUnsubs.push(onSnapshot(query(collection(db, "orders"), where("deliver", "==", curDay)), s => { ordDel = s.docs.map(d => ({ id: d.id, ...d.data() })); renderAll(); }, e => console.warn("orders", e)));
+  dayUnsubs.push(onSnapshot(query(collection(db, "orders"), where("pickup", "==", curDay)), s => { ordPu = s.docs.map(d => ({ id: d.id, ...d.data() })); renderAll(); }, e => console.warn("orders", e)));
   dayUnsubs.push(onSnapshot(query(collection(db, "acks"), where("date", "==", curDay)), s => { dayAcks = s.docs.map(d => d.data({ serverTimestamps: "estimate" })); renderAll(); }, err => console.warn("acks", err)));
 }
 
@@ -385,6 +409,7 @@ function renderAll() {
   $("offadd").innerHTML = personOptions("", "+ add to OFF");
   $("svcadd").innerHTML = personOptions("", "+ add to Service");
   $("vehfree").innerHTML = Object.values(vehicles).map(v => v.name).sort().filter(n => !vehUse[n]).map(n => `<span class="chip">${esc(n)}</span>`).join("");
+  renderOrders();
   lockIfViewer();
 }
 const isOffice = () => me && (me.role === "admin" || me.role === "viewer");
@@ -410,8 +435,9 @@ function crewCardHTML(c, asg, vehUse) {
     <div class="row"><div class="lbl">Outside labor (Yirah, Equa…)</div><input data-f="extraLabor" value="${esc(c.extraLabor)}" placeholder="e.g. 3 Yirah labor"></div>
     <div class="row"><div class="lbl">Job number</div><input data-f="jobNumber" value="${esc(c.jobNumber)}"></div>
     <div class="row"><div class="lbl">Jobs (name · location)</div>
-      ${(c.jobs||[]).map((j,i) => `<div class="job"><input data-job="${i}" data-k="name" value="${esc(j.name)}" placeholder="Job name"><input data-job="${i}" data-k="location" value="${esc(j.location)}" placeholder="Location"><button class="sm" data-rmjob="${i}">×</button></div>`).join("")}
-      <button class="sm" data-addjob="1">+ job</button></div>
+      ${(c.jobs||[]).map((j,i) => `<div class="job"><input data-job="${i}" data-k="name" value="${esc(j.name)}" placeholder="Job name"><input data-job="${i}" data-k="location" value="${esc(j.location)}" placeholder="Location"><button class="sm" data-rmjob="${i}">×</button></div>${jobTagHTML(j)}`).join("")}
+      ${dayJobs().some(x => !x.on) ? `<select data-addorder="1" class="edit-only">${orderOptions()}</select>` : ""}
+      <button class="sm" data-addjob="1">+ job (type it in)</button></div>
     <div class="row"><div class="lbl">Notes</div><textarea data-f="notes" rows="2">${esc(c.notes)}</textarea></div>
     ${ackRowHTML(c)}
     ${warns.map(w => `<div class="warnline">⚠ ${esc(w)}</div>`).join("")}
@@ -471,6 +497,16 @@ $("board").addEventListener("change", e => {
     const f = t.dataset.f, old = c[f] || "", v = t.value;
     if (old === v) return;
     saveCrew(id, { [f]: v }, `${fieldNames[f]} ${show(f, old)} → ${show(f, v)}`);
+  } else if (t.dataset.addorder) {
+    const key = t.value; if (!key) return;
+    const dj = dayJobs().find(x => x.key === key); if (!dj) return;
+    let jobs = (c.jobs || []).map(j => ({ ...j }));
+    if (jobs.length === 1 && !jobs[0].name && !jobs[0].location) jobs = [];
+    jobs.push(jobFromOrder(dj.o, dj.kind));
+    const nums = (c.jobNumber || "").split(/\s*,\s*/).filter(Boolean);
+    if (!nums.includes(dj.o.id)) nums.push(dj.o.id);
+    saveCrew(id, { jobs, jobNumber: nums.join(", ") }, `added ${dj.kind.toLowerCase()} ${dj.o.customer} (C ${dj.o.id})`);
+    t.blur(); renderAll();
   } else if (t.dataset.addveh) {
     const v = t.value; if (!v) return;
     const list = vehs(c); if (!list.includes(v)) saveCrew(id, { vehicleList: [...list, v] }, `added vehicle ${v}`);
@@ -676,7 +712,7 @@ function renderCrew() {
       <h3>${esc(c.jobs?.map(j => j.name).filter(Boolean).join(" + ") || c.label || "Assignment")}${changed ? `<span class="badge chg">CHANGED</span>` : ""}${tent ? `<span class="badge tent">tentative</span>` : ""}</h3>
       <div class="meta">${esc(nice(c.date))} · Start ${esc(c.startTime || "TBD")}${c.label ? " · " + esc(c.label) : ""}</div>
       <dl>
-        ${(c.jobs || []).filter(j => j.name || j.location).map(j => `<dt>Job</dt><dd>${esc(j.name)}${j.location ? " — " + esc(j.location) : ""}</dd>`).join("")}
+        ${(c.jobs || []).filter(j => j.name || j.location).map(j => `<dt>${esc(j.kind || "Job")}</dt><dd>${esc(j.name)}${j.location ? " — " + esc(j.location) : ""}${j.number ? `<div style="font-weight:400;color:var(--mut);font-size:13px">C ${esc(j.number)}</div>` : ""}${itemsHTML(j, "Items")}</dd>`).join("")}
         ${c.jobNumber ? `<dt>Job #</dt><dd>${esc(c.jobNumber)}</dd>` : ""}
         <dt>Foreman</dt><dd>${esc(c.foremanName || "—")}</dd>
         <dt>Vehicle${vehs(c).length > 1 ? "s" : ""}</dt><dd>${esc(vehs(c).join(", ") || "—")}</dd>
@@ -885,6 +921,197 @@ $("convo").addEventListener("click", async e => {
   btn.disabled = false;
 });
 $("convo").addEventListener("keydown", e => { if (e.target.tagName === "TEXTAREA" && e.key === "Enter" && !e.shiftKey && window.innerWidth > 700) { e.preventDefault(); $("convo").querySelector("[data-sendmsg]")?.click(); } });
+
+// =============================== ALERT IMPORT & ORDERS ===============================
+// orders/{contract} = { customer, location, deliver, pickup, items:[{qty,desc,note}], notes, editedByHand }
+// A delivery shows on its deliver date and a removal on its pickup date. Picking one onto a crew copies
+// it into that crew's job list (with the items, so crews see them); edits to an order are pushed to those crews.
+// ---- Alert "Simple Delivery List" reader (kept identical to the copy in index.html) ----
+function alertSerialKey(v) {
+  if (typeof v === "number" && v > 20000 && v < 80000) {
+    const d = new Date(Math.round((v - 25569) * 86400000));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  }
+  if (v instanceof Date && !isNaN(v)) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, "0")}-${String(v.getDate()).padStart(2, "0")}`;
+  if (typeof v === "string") {
+    const m = v.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+    if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; return `${y}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`; }
+  }
+  return "";
+}
+function parseAlertRows(rows) {
+  const clean = v => (v == null ? "" : String(v).replace(/ /g, " ").trim());
+  const orders = [];
+  let o = null, stage = 0, lastItem = null, inMsg = false;
+  for (const r of rows) {
+    const a = r[0], b = clean(r[1]), c = clean(r[2]);
+    const m = clean(a).match(/^C\s*(\d{3,})$/i);
+    if (m) {
+      o = { contract: m[1], customer: c, location: "", ordered: "", deliver: "", pickup: "", items: [], notes: "" };
+      orders.push(o); stage = 1; lastItem = null; inMsg = false; continue;
+    }
+    if (!o) continue;
+    if (stage === 1) { o.location = clean(a); stage = 2; continue; }
+    if (stage === 2) { o.ordered = alertSerialKey(r[0]); o.deliver = alertSerialKey(r[2]); o.pickup = alertSerialKey(r[4]); stage = 3; continue; }
+    if (!b) continue;
+    const qty = typeof a === "number" ? a : (clean(a) && !isNaN(+clean(a)) ? +clean(a) : null);
+    if (qty != null) {
+      if (/^WORK ORDER MESSAGE$/i.test(b)) { inMsg = true; lastItem = null; continue; }
+      lastItem = { qty, desc: b, note: "" }; o.items.push(lastItem); inMsg = false; continue;
+    }
+    if (/\b(CHARGE|FEE)\b/i.test(b)) { lastItem = null; inMsg = false; continue; }   // billing lines, not equipment
+    if (lastItem && !inMsg) lastItem.note = (lastItem.note ? lastItem.note + " " : "") + b;
+    else o.notes = (o.notes ? o.notes + "\n" : "") + b;
+  }
+  return orders.filter(x => x.contract && (x.deliver || x.pickup));
+}
+
+const kindOf = (o, day) => (o.deliver === day && o.pickup === day ? "Same day" : o.deliver === day ? "Delivery" : "Pickup");
+function dayJobs() {
+  const seen = {}, out = [];
+  for (const o of [...ordDel, ...ordPu]) { if (seen[o.id]) continue; seen[o.id] = 1; const kind = kindOf(o, curDay); out.push({ o, kind, key: o.id + "|" + kind }); }
+  const on = {};
+  sortedCrews().forEach(c => (c.jobs || []).forEach(j => { if (j.orderId) on[j.orderId + "|" + j.kind] = c.label || "a crew"; }));
+  out.forEach(x => x.on = on[x.key] || "");
+  return out.sort((a, b) => a.kind.localeCompare(b.kind) || (a.o.customer || "").localeCompare(b.o.customer || ""));
+}
+function orderOptions() {
+  return `<option value="">+ add job from Alert list</option>` + dayJobs().filter(x => !x.on).map(x => `<option value="${esc(x.key)}">${esc(x.kind)} · ${esc(x.o.customer)} — ${esc(x.o.location)} (C ${esc(x.o.id)})</option>`).join("");
+}
+function jobFromOrder(o, kind) {
+  return { name: o.customer || "", location: o.location || "", number: o.id, kind, orderId: o.id, items: o.items || [], orderNotes: o.notes || "" };
+}
+function itemsHTML(j, label) {
+  const items = j.items || [];
+  if (!items.length && !j.orderNotes) return "";
+  return `<details style="font-weight:400"><summary class="itemsum">${esc(label)} (${items.length})</summary>${j.orderNotes ? `<div class="nt" style="white-space:pre-wrap;margin-top:4px;color:var(--mut)">${esc(j.orderNotes)}</div>` : ""}<ul class="items">${items.map(it => `<li>${esc(it.qty)} × ${esc(it.desc)}${it.note ? ` <span class="nt">— ${esc(it.note)}</span>` : ""}</li>`).join("")}</ul></details>`;
+}
+function jobTagHTML(j) {
+  if (!j.orderId) return "";
+  return `<div class="jobtag">C ${esc(j.number)} · ${esc(j.kind)} ${itemsHTML(j, "items")}</div>`;
+}
+function renderOrders() {
+  const list = dayJobs();
+  const kcls = k => (k === "Pickup" ? "pu" : k === "Same day" ? "sd" : "");
+  $("orderlist").innerHTML = list.map(x => `<div class="ord ${x.on ? "done" : ""}"><span class="k ${kcls(x.kind)}">${esc(x.kind)}</span><b>${esc(x.o.customer)}</b><br>${esc(x.o.location)} · C ${esc(x.o.id)} · ${(x.o.items || []).length} items<br>${x.on ? `✓ on ${esc(x.on)}` : `<span style="color:var(--warn)">Not assigned</span>`} <button class="sm edit-only" data-editorder="${esc(x.o.id)}" style="float:right">Edit</button></div>`).join("")
+    || `<div style="color:var(--mut);font-size:13px">Nothing imported for this day. Use <b>Import from Alert</b>.</div>`;
+}
+
+// ---- modal helpers ----
+const openModal = html => { $("modal").innerHTML = html; $("overlay").classList.remove("hide"); };
+const closeModal = () => { $("overlay").classList.add("hide"); $("modal").innerHTML = ""; };
+$("overlay").addEventListener("click", e => { if (e.target.id === "overlay" || e.target.dataset.close) closeModal(); });
+
+// ---- import ----
+function loadScript(src) { return new Promise((ok, bad) => { if (window.XLSX) return ok(); const sc = document.createElement("script"); sc.src = src; sc.onload = ok; sc.onerror = () => bad(new Error("Couldn't load the spreadsheet reader")); document.head.appendChild(sc); }); }
+let pending = [];
+$("importbtn").onclick = () => { $("importfile").value = ""; $("importfile").click(); };
+$("importfile").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    await loadScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+    const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
+    const parsed = parseAlertRows(rows);
+    if (!parsed.length) { alert("I couldn't find any orders in that file. Is it Alert's Simple Delivery List?"); return; }
+    const existing = await Promise.all(parsed.map(o => getDoc(doc(db, "orders", o.contract)).then(d => d.exists() ? d.data() : null)));
+    const sig = o => JSON.stringify([o.customer, o.location, o.deliver, o.pickup, o.items, o.notes]);
+    pending = parsed.map((o, i) => {
+      const ex = existing[i];
+      const status = !ex ? "new" : sig(ex) === sig(o) ? "same" : ex.editedByHand ? "hand" : "chg";
+      return { o, ex, status, pick: status === "new" || status === "chg" };
+    });
+    showPreview(f.name);
+  } catch (err) { alert("Import failed: " + err.message); }
+};
+const nd = k => (k ? dateOf(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) : "—");
+function showPreview(fname) {
+  const label = { new: "New", chg: "Changed in Alert", same: "No change", hand: "You edited this — tick to replace with Alert's" };
+  const n = pending.filter(p => p.pick).length;
+  openModal(`<h3>Import from Alert</h3><div style="color:var(--mut);font-size:13px;margin-bottom:8px">${esc(fname)} · ${pending.length} orders found. Deliveries go on their delivery date, removals on their pickup date. Nothing is saved until you click Import.</div>
+    <div style="max-height:60vh;overflow:auto"><table><thead><tr><th></th><th>Contract</th><th>Customer / location</th><th>Delivery</th><th>Pickup</th><th>Items</th><th>Status</th></tr></thead><tbody>
+    ${pending.map((p, i) => `<tr><td><input type="checkbox" data-pick="${i}" ${p.pick ? "checked" : ""} ${p.status === "same" ? "disabled" : ""} style="width:auto"></td><td>C ${esc(p.o.contract)}</td><td><b>${esc(p.o.customer)}</b><br>${esc(p.o.location)}</td><td style="white-space:nowrap">${nd(p.o.deliver)}</td><td style="white-space:nowrap">${nd(p.o.pickup)}</td><td>${p.o.items.length}</td><td><span class="st ${p.status}">${esc(label[p.status])}</span></td></tr>`).join("")}
+    </tbody></table></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button data-close="1">Cancel</button><button class="pri" id="doimport">Import ${n} order${n === 1 ? "" : "s"}</button></div>`);
+}
+$("modal").addEventListener("change", e => {
+  if (e.target.dataset.pick !== undefined) { pending[+e.target.dataset.pick].pick = e.target.checked; const n = pending.filter(p => p.pick).length; const b = $("doimport"); if (b) b.textContent = `Import ${n} order${n === 1 ? "" : "s"}`; }
+});
+$("modal").addEventListener("click", async e => {
+  if (e.target.id === "doimport") {
+    const chosen = pending.filter(p => p.pick); if (!chosen.length) { closeModal(); return; }
+    e.target.disabled = true; e.target.textContent = "Importing…";
+    try {
+      for (let i = 0; i < chosen.length; i += 400) {
+        const b = writeBatch(db);
+        chosen.slice(i, i + 400).forEach(({ o }) => b.set(doc(db, "orders", o.contract), { customer: o.customer, location: o.location, ordered: o.ordered, deliver: o.deliver, pickup: o.pickup, items: o.items, notes: o.notes, editedByHand: false, importedAt: serverTimestamp(), importedBy: me.name }));
+        await b.commit();
+      }
+      let pushed = 0;
+      for (const { o, ex } of chosen) if (ex) pushed += await pushOrderToCrews(o.contract, [ex.deliver, ex.pickup, o.deliver, o.pickup]);
+      log(`imported ${chosen.length} orders from Alert`);
+      closeModal();
+      alert(`Imported ${chosen.length} order${chosen.length === 1 ? "" : "s"}.${pushed ? `\n${pushed} crew card${pushed === 1 ? " was" : "s were"} updated with the changes.` : ""}`);
+    } catch (err) { alert("Import failed: " + err.message); e.target.disabled = false; }
+  }
+  if (e.target.id === "saveorder") saveOrderEdit();
+  if (e.target.id === "delorder") deleteOrder();
+});
+
+// After an order changes, refresh the copy on any crew that has it (on the old and new dates).
+async function pushOrderToCrews(orderId, dates) {
+  const o = (await getDoc(doc(db, "orders", orderId))).data(); if (!o) return 0;
+  const oo = { id: orderId, ...o };
+  let n = 0;
+  for (const d of [...new Set(dates.filter(Boolean))]) {
+    const cs = await getDocs(collection(db, "days", d, "crews"));
+    for (const cd of cs.docs) {
+      const c = cd.data();
+      if (!(c.jobs || []).some(j => j.orderId === orderId)) continue;
+      const jobs = c.jobs.map(j => j.orderId === orderId ? { ...jobFromOrder(oo, j.kind) } : j);
+      await updateDoc(cd.ref, { jobs, updatedAt: serverTimestamp(), updatedBy: me.name });
+      n++;
+    }
+  }
+  return n;
+}
+
+// ---- edit an order by hand ----
+let editing = null;
+$("orderlist").addEventListener("click", e => { const id = e.target.dataset.editorder; if (id) openOrderEdit(id); });
+function openOrderEdit(id) {
+  const o = [...ordDel, ...ordPu].find(x => x.id === id); if (!o) return;
+  editing = o;
+  const itemsText = (o.items || []).map(it => `${it.qty} | ${it.desc}${it.note ? " | " + it.note : ""}`).join("\n");
+  openModal(`<h3>Edit C ${esc(o.id)}</h3>
+    <div class="row"><div class="lbl">Customer / job name</div><input id="eo_cust" value="${esc(o.customer)}"></div>
+    <div class="row"><div class="lbl">Location</div><input id="eo_loc" value="${esc(o.location)}"></div>
+    <div class="inline" style="gap:12px;margin:6px 0"><label>Delivery <input type="date" id="eo_del" value="${esc(o.deliver)}" style="width:auto"></label><label>Pickup <input type="date" id="eo_pu" value="${esc(o.pickup)}" style="width:auto"></label></div>
+    <div class="row"><div class="lbl">Order notes</div><textarea id="eo_notes" rows="2">${esc(o.notes)}</textarea></div>
+    <div class="row"><div class="lbl">Items — one per line: quantity | item | note (note optional)</div><textarea id="eo_items" rows="10" style="font-family:monospace;font-size:13px">${esc(itemsText)}</textarea></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button id="delorder">Remove order</button><span style="flex:1"></span><button data-close="1">Cancel</button><button class="pri" id="saveorder">Save changes</button></div>`);
+}
+async function saveOrderEdit() {
+  const o = editing; if (!o) return;
+  const items = $("eo_items").value.split("\n").map(l => l.trim()).filter(Boolean).map(l => {
+    const [q, d, ...n] = l.split("|").map(x => x.trim());
+    const qty = isNaN(+q) || q === "" ? q : +q;
+    return d === undefined ? { qty: "", desc: q, note: "" } : { qty, desc: d, note: n.join(" | ") };
+  });
+  const upd = { customer: $("eo_cust").value.trim(), location: $("eo_loc").value.trim(), deliver: $("eo_del").value, pickup: $("eo_pu").value, notes: $("eo_notes").value.trim(), items, editedByHand: true, editedAt: serverTimestamp(), editedBy: me.name };
+  try {
+    await updateDoc(doc(db, "orders", o.id), upd);
+    const n = await pushOrderToCrews(o.id, [o.deliver, o.pickup, upd.deliver, upd.pickup]);
+    log(`edited order C ${o.id} (${upd.customer})`);
+    closeModal();
+    if ((o.deliver !== upd.deliver || o.pickup !== upd.pickup) && n) alert(`Saved. Heads up: the dates changed and this order is still on ${n} crew card${n === 1 ? "" : "s"} on the old date. Remove it there if it moved.`);
+  } catch (err) { alert("Couldn't save: " + err.message); }
+}
+async function deleteOrder() {
+  const o = editing; if (!o) return;
+  if (!confirm(`Remove C ${o.id} (${o.customer}) from the Alert list? Crews that already have it keep it until you take it off their card.`)) return;
+  await deleteDoc(doc(db, "orders", o.id)); log(`removed order C ${o.id} (${o.customer})`); closeModal();
+}
 </script>
 </body>
 </html>
